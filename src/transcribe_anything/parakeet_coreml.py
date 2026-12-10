@@ -19,6 +19,7 @@ COREML_V3_AUDITED_MODEL_REVISION = "aed02740059203c4a87495924f685de3722ae9ce"
 DEFAULT_BINARY = Path.home() / ".local" / "lib" / "transcribe-anything" / "FluidAudioCLI"
 FILLER_END_CORRECTION_S = {"um": 0.16, "uh": 0.14}
 FILLER_FALLBACK_END_CORRECTION_S = 0.15
+FLUIDAUDIO_MAX_ATTEMPTS = 2
 FILLER_SURFACES = {
     "um": "um",
     "umm": "um",
@@ -193,12 +194,26 @@ def run_parakeet_coreml(
             "--output-json",
             str(raw_path),
         ]
-        completed = subprocess.run(command, text=True, capture_output=True, check=False)
-        if completed.returncode:
-            raise RuntimeError(
-                f"FluidAudioCLI failed with code {completed.returncode}\n"
-                f"STDOUT: {completed.stdout}\nSTDERR: {completed.stderr}"
-            )
-        raw = json.loads(raw_path.read_text(encoding="utf-8"))
+        for attempt in range(FLUIDAUDIO_MAX_ATTEMPTS):
+            # A stale or partial artifact must never be accepted as the result
+            # of this invocation. FluidAudioCLI has occasionally returned 0
+            # before its JSON handoff is visible, so retry that narrow failure.
+            raw_path.unlink(missing_ok=True)
+            completed = subprocess.run(command, text=True, capture_output=True, check=False)
+            if completed.returncode:
+                raise RuntimeError(
+                    f"FluidAudioCLI failed with code {completed.returncode}\n"
+                    f"STDOUT: {completed.stdout}\nSTDERR: {completed.stderr}"
+                )
+            try:
+                raw = json.loads(raw_path.read_text(encoding="utf-8"))
+            except (FileNotFoundError, json.JSONDecodeError) as error:
+                if attempt + 1 < FLUIDAUDIO_MAX_ATTEMPTS:
+                    continue
+                raise RuntimeError(
+                    "FluidAudioCLI exited successfully but did not produce valid "
+                    f"JSON after {FLUIDAUDIO_MAX_ATTEMPTS} attempts at {raw_path}"
+                ) from error
+            break
     converted = convert_fluidaudio_result(raw)
     _generate_output_files(converted, output_dir)

@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import subprocess
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from transcribe_anything.parakeet_coreml import convert_fluidaudio_result, model_version
+from transcribe_anything.parakeet_coreml import (
+    convert_fluidaudio_result,
+    model_version,
+    run_parakeet_coreml,
+)
 
 
 class ParakeetCoreMLTest(unittest.TestCase):
@@ -50,14 +57,42 @@ class ParakeetCoreMLTest(unittest.TestCase):
             }
         ])
 
+    def test_retries_when_fluidaudio_exits_without_json(self) -> None:
+        with TemporaryDirectory() as tmp:
+            input_wav = Path(tmp) / "audio.flac"
+            input_wav.write_bytes(b"audio")
+            output_dir = Path(tmp) / "output"
+
+            def run_side_effect(command: list[str], **_: object) -> object:
+                if mock_run.call_count == 2:
+                    Path(command[-1]).write_text(
+                        '{"durationSeconds": 1.0, "modelVersion": "v3", '
+                        '"processingTimeSeconds": 0.1, "text": "recovered", '
+                        '"wordTimings": []}',
+                        encoding="utf-8",
+                    )
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with (
+                patch("transcribe_anything.parakeet_coreml.platform.system", return_value="Darwin"),
+                patch("transcribe_anything.parakeet_coreml.platform.machine", return_value="arm64"),
+                patch(
+                    "transcribe_anything.parakeet_coreml.resolve_fluidaudio_binary",
+                    return_value=Path("/tmp/FluidAudioCLI"),
+                ),
+                patch("transcribe_anything.parakeet_coreml.subprocess.run") as mock_run,
+                patch("transcribe_anything.parakeet_coreml._generate_output_files") as generate,
+            ):
+                mock_run.side_effect = run_side_effect
+                run_parakeet_coreml(input_wav, "", output_dir)
+
+            self.assertEqual(mock_run.call_count, 2)
+            self.assertEqual(generate.call_count, 1)
+            self.assertEqual(generate.call_args.args[0]["text"], "recovered")
+
     @patch("transcribe_anything.parakeet_coreml.platform.machine", return_value="x86_64")
     @patch("transcribe_anything.parakeet_coreml.platform.system", return_value="Darwin")
     def test_rejects_intel_mac(self, _system: object, _machine: object) -> None:
-        from pathlib import Path
-        from tempfile import TemporaryDirectory
-
-        from transcribe_anything.parakeet_coreml import run_parakeet_coreml
-
         with TemporaryDirectory() as tmp, self.assertRaisesRegex(RuntimeError, "Apple Silicon"):
             run_parakeet_coreml(Path("audio.wav"), "", Path(tmp))
 
