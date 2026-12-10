@@ -45,7 +45,7 @@ Xcode/Swift 6:
 ```bash
 git clone https://github.com/FluidInference/FluidAudio.git
 cd FluidAudio
-git checkout 88d6d8166880dee1ac7c32c80f8e10cd782f8ca8
+git checkout 21da845be254c736aa7f02e68e0b5e129f8deb6f
 swift build -c release --product fluidaudiocli
 install -d ~/.local/lib/transcribe-anything
 install -m 755 "$(swift build -c release --show-bin-path)/fluidaudiocli" \
@@ -53,7 +53,16 @@ install -m 755 "$(swift build -c release --show-bin-path)/fluidaudiocli" \
 ```
 
 The validated arm64 build had SHA-256
-`a4c2a4dba49005e8e91ead57a38b3a1d96e0d81040a96c3d00d31c84e5fc1b69`.
+`48648dd67ba9319bca79da0d4f1215c2a8a47ad90ea610e1685e1b4998d017dd`.
+Parakeet TDT v3 sometimes decodes a whole 11-15 s window of clear speech as
+nothing, depending on where the window is cut. This FluidAudio revision retries
+those windows itself; on top of that, `--device parakeet` finds any remaining
+word-less stretches that still carry speech energy, re-transcribes just those
+clips, and splices the words back in. Each attempt is listed under
+`backend.gap_repairs` in `out.json`. On the LibriSpeech test sets this took
+test-clean WER from 4.79% (previous pin) to 2.29% and test-other from 5.06% to
+3.84%.
+
 FluidAudio currently resolves model files from the model repository's `main`
 revision. Backend metadata therefore distinguishes the audited model revision
 from an actually enforced revision instead of claiming the download is pinned.

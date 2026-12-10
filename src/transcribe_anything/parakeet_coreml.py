@@ -12,9 +12,10 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from transcribe_anything.parakeet_gap_repair import fluidaudio_transcriber, repair_dropped_spans
 from transcribe_anything.parakeet_mlx import _generate_output_files
 
-FLUIDAUDIO_IMPLEMENTATION_REVISION = "88d6d8166880dee1ac7c32c80f8e10cd782f8ca8"
+FLUIDAUDIO_IMPLEMENTATION_REVISION = "21da845be254c736aa7f02e68e0b5e129f8deb6f"
 COREML_V3_AUDITED_MODEL_REVISION = "aed02740059203c4a87495924f685de3722ae9ce"
 DEFAULT_BINARY = Path.home() / ".local" / "lib" / "transcribe-anything" / "FluidAudioCLI"
 FILLER_END_CORRECTION_S = {"um": 0.16, "uh": 0.14}
@@ -151,6 +152,7 @@ def convert_fluidaudio_result(raw: dict[str, Any]) -> dict[str, Any]:
             "audited_model_revision": COREML_V3_AUDITED_MODEL_REVISION if version == "v3" else None,
             "model_revision_enforced": False,
             "encoder_precision": "int8",
+            "gap_repairs": raw.get("gapRepairs", []),
             "filler_boundary_calibration": {
                 "um_end_s": FILLER_END_CORRECTION_S["um"],
                 "uh_end_s": FILLER_END_CORRECTION_S["uh"],
@@ -215,5 +217,6 @@ def run_parakeet_coreml(
                     f"JSON after {FLUIDAUDIO_MAX_ATTEMPTS} attempts at {raw_path}"
                 ) from error
             break
+    raw = repair_dropped_spans(raw, input_wav, fluidaudio_transcriber(binary, model_version(model)))
     converted = convert_fluidaudio_result(raw)
     _generate_output_files(converted, output_dir)
